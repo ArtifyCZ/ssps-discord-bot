@@ -48,4 +48,8 @@ pub enum OAuthError {
     OAuthUnavailable,
     #[error("Refresh or access token has expired or was revoked")]
     TokenExpired,
+    #[error("The user's account is disabled")]
+    AccountDisabled,
+    #[error("The user's account does not exist anymore")]
+    AccountDeleted,
 }

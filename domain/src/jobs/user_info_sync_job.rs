@@ -29,6 +29,7 @@ pub fn request_periodic_user_info_sync(user_id: UserId) -> UserInfoSyncRequested
     }
 }
 
+#[cfg_attr(feature = "mock", mockall::automock)]
 #[async_trait]
 pub trait UserInfoSyncRequestedRepository {
     async fn save(

@@ -2,19 +2,19 @@ use application_ports::user_info_sync_job_handler::{
     UserInfoSyncJobHandlerError, UserInfoSyncJobHandlerPort,
 };
 use async_trait::async_trait;
-use chrono::{Duration, TimeDelta};
+use chrono::{Duration, TimeDelta, Utc};
 use domain::authentication::authenticated_user::{
     AuthenticatedUser, AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
-use domain::class::class_group::find_class_group;
-use domain::class::class_id::get_class_id;
+use domain::authentication::school_account_status::SchoolAccountStatus;
+use domain::class::class_group::find_class_id;
 use domain::jobs::role_sync_job::{
     RoleSyncRequestedRepository, RoleSyncRequestedRepositoryError, request_role_sync,
 };
 use domain::jobs::user_info_sync_job::{
     UserInfoSyncRequested, UserInfoSyncRequestedRepository, UserInfoSyncRequestedRepositoryError,
 };
-use domain::ports::oauth::{OAuthError, OAuthPort, OAuthToken};
+use domain::ports::oauth::{OAuthError, OAuthPort};
 use tracing::{error, info, instrument, warn};
 
 pub struct UserInfoSyncJobHandler<
@@ -115,12 +115,29 @@ where
         &self,
         user: &mut AuthenticatedUser,
     ) -> Result<(), UserInfoSyncJobHandlerError> {
-        let token = match self.refresh_oauth_token(user).await? {
-            None => {
-                user.mark_class_unknown();
+        info!(
+            user_id = user.user_id().0,
+            "Periodically refreshing user's OAuth token",
+        );
+        let token = match self.oauth_port.refresh_token(user.oauth_token()).await {
+            Ok(token) => token,
+            Err(err) => {
+                let status = match err {
+                    OAuthError::OAuthUnavailable => {
+                        return Err(UserInfoSyncJobHandlerError::TemporaryUnavailable);
+                    }
+                    OAuthError::TokenExpired => SchoolAccountStatus::TokenExpired,
+                    OAuthError::AccountDisabled => SchoolAccountStatus::Disabled,
+                    OAuthError::AccountDeleted => SchoolAccountStatus::Deleted,
+                };
+                warn!(
+                    user_id = user.user_id().0,
+                    ?status,
+                    "User's school account is not readable",
+                );
+                user.mark_school_account_unreadable(status, Utc::now());
                 return Ok(());
             }
-            Some(token) => token,
         };
 
         user.update_oauth_token(token);
@@ -133,42 +150,9 @@ where
 
         user.update_user_info(user_info.name, user_info.email);
 
-        let class_group = find_class_group(&user_info.groups);
-        let class_id = class_group.and_then(get_class_id);
-
-        if let Some(class_id) = class_id {
-            user.update_class_id(class_id);
-        } else {
-            user.mark_class_unknown();
-        }
+        user.update_class(find_class_id(&user_info.groups), Utc::now());
 
         Ok(())
-    }
-
-    #[instrument(level = "trace", skip(self))]
-    async fn refresh_oauth_token(
-        &self,
-        user: &AuthenticatedUser,
-    ) -> Result<Option<OAuthToken>, UserInfoSyncJobHandlerError> {
-        info!(
-            user_id = user.user_id().0,
-            "Periodically refreshing user's OAuth token",
-        );
-        match self.oauth_port.refresh_token(user.oauth_token()).await {
-            Ok(new_token) => Ok(Some(new_token)),
-            Err(err) => match err {
-                OAuthError::OAuthUnavailable => {
-                    Err(UserInfoSyncJobHandlerError::TemporaryUnavailable)
-                }
-                OAuthError::TokenExpired => {
-                    warn!(
-                        user_id = user.user_id().0,
-                        "User's OAuth refresh token is expired",
-                    );
-                    Ok(None)
-                }
-            },
-        }
     }
 }
 
@@ -230,6 +214,10 @@ fn map_oauth_err(err: OAuthError) -> UserInfoSyncJobHandlerError {
             error!("User info sync job failed with expired token");
             UserInfoSyncJobHandlerError::TemporaryUnavailable
         }
+        OAuthError::AccountDisabled | OAuthError::AccountDeleted => {
+            error!("User info sync job failed with unreadable account");
+            UserInfoSyncJobHandlerError::TemporaryUnavailable
+        }
     }
 }
 
@@ -262,5 +250,133 @@ fn map_role_sync_req_repo_err(
             error!("RoleSyncRequestedRepositoryError::ServiceUnavailable");
             UserInfoSyncJobHandlerError::TemporaryUnavailable
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::authentication::authenticated_user::{
+        AuthenticatedUserSnapshot, LastClass, MockAuthenticatedUserRepository,
+    };
+    use domain::jobs::role_sync_job::MockRoleSyncRequestedRepository;
+    use domain::jobs::user_info_sync_job::MockUserInfoSyncRequestedRepository;
+    use domain::ports::oauth::{MockOAuthPort, OAuthToken, UserInfoDto};
+    use domain_shared::authentication::{AccessToken, RefreshToken, UserGroup};
+    use domain_shared::discord::UserId;
+
+    fn token() -> OAuthToken {
+        OAuthToken {
+            access_token: AccessToken("access".to_string()),
+            expires_at: Utc::now(),
+            refresh_token: RefreshToken("refresh".to_string()),
+        }
+    }
+
+    /// Syncs a user from the class 2B and returns what gets saved.
+    async fn sync(oauth_port: MockOAuthPort) -> AuthenticatedUserSnapshot {
+        let (saved_tx, saved_rx) = std::sync::mpsc::channel();
+        let mut users = MockAuthenticatedUserRepository::new();
+        users.expect_find_by_user_id().returning(|user_id| {
+            Ok(Some(AuthenticatedUser::from_snapshot(
+                AuthenticatedUserSnapshot {
+                    user_id,
+                    name: "Test".to_string(),
+                    email: "test@example.com".to_string(),
+                    oauth_token: token(),
+                    class_id: Some("2B".to_string()),
+                    last_class: Some(LastClass {
+                        class_id: "2B".to_string(),
+                        seen_at: Utc::now(),
+                    }),
+                    school_account_status: SchoolAccountStatus::Active,
+                    graduate_override: None,
+                    authenticated_at: Utc::now(),
+                },
+            )))
+        });
+        users.expect_save().times(1).returning(move |user| {
+            saved_tx.send(user.to_snapshot()).unwrap();
+            Ok(())
+        });
+        let mut role_syncs = MockRoleSyncRequestedRepository::new();
+        role_syncs.expect_save().times(1).returning(|_| Ok(()));
+        let mut user_info_syncs = MockUserInfoSyncRequestedRepository::new();
+        user_info_syncs.expect_pop_oldest().returning(|_| {
+            Ok(Some(UserInfoSyncRequested {
+                user_id: UserId(1),
+                queued_at: Utc::now() - Duration::seconds(1),
+                low_priority: false,
+            }))
+        });
+
+        UserInfoSyncJobHandler::new(users, role_syncs, user_info_syncs, oauth_port)
+            .tick()
+            .await
+            .unwrap();
+
+        saved_rx.try_recv().unwrap()
+    }
+
+    fn unreadable_account(error: fn() -> OAuthError) -> MockOAuthPort {
+        let mut oauth_port = MockOAuthPort::new();
+        oauth_port
+            .expect_refresh_token()
+            .returning(move |_| Box::pin(async move { Err(error()) }));
+        oauth_port
+    }
+
+    #[tokio::test]
+    async fn expired_token_does_not_take_the_class_away() {
+        let user = sync(unreadable_account(|| OAuthError::TokenExpired)).await;
+
+        assert_eq!(user.class_id.as_deref(), Some("2B"));
+        assert_eq!(
+            user.school_account_status,
+            SchoolAccountStatus::TokenExpired
+        );
+    }
+
+    #[tokio::test]
+    async fn deleted_account_loses_the_class_but_keeps_the_last_one() {
+        let user = sync(unreadable_account(|| OAuthError::AccountDeleted)).await;
+
+        assert_eq!(user.class_id, None);
+        assert_eq!(user.last_class.unwrap().class_id, "2B");
+        assert_eq!(user.school_account_status, SchoolAccountStatus::Deleted);
+    }
+
+    #[tokio::test]
+    async fn outage_changes_nothing() {
+        let user = sync(unreadable_account(|| OAuthError::OAuthUnavailable)).await;
+
+        assert_eq!(user.class_id.as_deref(), Some("2B"));
+        assert_eq!(user.school_account_status, SchoolAccountStatus::Active);
+    }
+
+    #[tokio::test]
+    async fn readable_account_updates_the_class() {
+        let mut oauth_port = MockOAuthPort::new();
+        oauth_port
+            .expect_refresh_token()
+            .returning(|_| Box::pin(async { Ok(token()) }));
+        oauth_port.expect_get_user_info().returning(|_| {
+            Box::pin(async {
+                Ok(UserInfoDto {
+                    name: "Test".to_string(),
+                    email: "test@example.com".to_string(),
+                    groups: vec![UserGroup {
+                        id: "id".to_string(),
+                        name: None,
+                        mail: Some("3b@ssps.cz".to_string()),
+                    }],
+                })
+            })
+        });
+
+        let user = sync(oauth_port).await;
+
+        assert_eq!(user.class_id.as_deref(), Some("3B"));
+        assert_eq!(user.last_class.unwrap().class_id, "3B");
     }
 }

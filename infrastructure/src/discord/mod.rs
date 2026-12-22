@@ -1,6 +1,7 @@
 mod channel_id;
 mod create_attachment;
 mod create_button;
+mod create_embed;
 mod create_message;
 mod role_id;
 mod user_id;
@@ -224,19 +225,20 @@ impl<'a> DiscordPort for DiscordAdapter<'a> {
     }
 
     #[instrument(level = "debug", err, skip_all)]
-    async fn find_class_role(&self, class_id: &str) -> Result<Option<RoleId>, DiscordError> {
+    async fn find_all_roles(&self) -> Result<Vec<Role>, DiscordError> {
         let roles = self
             .client
             .get_guild_roles(self.guild_id)
             .await
             .map_err(map_serenity_err)?;
 
-        let class_role = roles
-            .iter()
-            .find(|role| role.name.eq_ignore_ascii_case(class_id));
-        let class_role_id = class_role.map(|role| serenity_to_domain_role_id(role.id));
-
-        Ok(class_role_id)
+        Ok(roles
+            .into_iter()
+            .map(|role| Role {
+                role_id: serenity_to_domain_role_id(role.id),
+                name: role.name,
+            })
+            .collect())
     }
 
     #[instrument(level = "debug", err, skip_all)]
