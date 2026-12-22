@@ -14,8 +14,9 @@ the [Smíchov Secondary Technical School (SSPŠ)](https://ssps.cz).
 
 ### Classes
 
-The class is found by the e-mail address of the student's Microsoft 365 groups, e.g. `C2B@ssps.cz`. The class role has
-to exist on the server under the same name, otherwise the student gets the unknown class role.
+The class is found by the e-mail address of the student's Microsoft 365 groups, e.g. `C2B@ssps.cz`. If there is no
+role of the same name on the server, the bot creates it as soon as a verified student of the class needs it. The bot
+needs the Manage Roles permission for that, otherwise the student gets the unknown class role.
 
 When the bot loses access to a school account, the student stays in their class until the end of the school year. To
 get a new class after that, they have to verify again. The `/user-info` command shows the state of the school account.
