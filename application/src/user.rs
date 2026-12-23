@@ -85,6 +85,7 @@ where
             last_class_id: user.last_class().map(|c| c.class_id.clone()),
             school_account_status: map_school_account_status(user.school_account_status()),
             is_graduate: user.is_graduate(Utc::now()),
+            is_former_student: user.is_former_student(),
             authenticated_at: user.authenticated_at(),
         }))
     }
@@ -129,6 +130,29 @@ where
         }
 
         info!(user_id = user_id.0, ?graduate, "Graduate status set");
+
+        self.refresh_user_roles(user_id).await
+    }
+
+    #[instrument(level = "info", skip(self))]
+    async fn set_former_student(
+        &mut self,
+        user_id: UserId,
+        former_student: bool,
+    ) -> Result<(), UserError> {
+        let found = self
+            .authenticated_user_repository
+            .set_former_student(user_id, former_student)
+            .await
+            .map_err(map_user_repo_err)?;
+        if !found {
+            return Err(UserError::AuthenticatedUserNotFound);
+        }
+
+        info!(
+            user_id = user_id.0,
+            former_student, "Former student status set"
+        );
 
         self.refresh_user_roles(user_id).await
     }

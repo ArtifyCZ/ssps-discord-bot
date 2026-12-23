@@ -293,6 +293,7 @@ mod tests {
                     last_class: None,
                     school_account_status: SchoolAccountStatus::Active,
                     graduate_override: None,
+                    former_student: false,
                     authenticated_at: Utc::now(),
                 },
             )))
