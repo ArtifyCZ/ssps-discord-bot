@@ -3,7 +3,7 @@ use chrono::{Duration, TimeDelta};
 use domain::authentication::authenticated_user::{
     AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
-use domain::authentication::create_class_ids;
+use domain::class::class_id::create_class_ids;
 use domain::jobs::role_sync_job::{
     RoleSyncRequested, RoleSyncRequestedRepository, RoleSyncRequestedRepositoryError,
 };
