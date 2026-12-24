@@ -1,4 +1,5 @@
 use crate::authentication::authenticated_user::AuthenticatedUser;
+use crate::class::class_id::create_class_ids;
 use crate::ports::discord::RoleDiff;
 use chrono::{DateTime, Utc};
 use domain_shared::discord::RoleId;
@@ -23,6 +24,35 @@ impl RolesDiffService {
         self.diff_class_roles(user, now, &mut diff);
 
         diff
+    }
+
+    /// Returns the ID of the user's class if they should have a role for it, but there is none.
+    #[instrument(level = "trace", skip_all)]
+    pub fn find_class_without_role(
+        &self,
+        user: &AuthenticatedUser,
+        now: DateTime<Utc>,
+    ) -> Option<String> {
+        if user.is_former_student() {
+            return None;
+        }
+
+        if self.graduate_role_id.is_some() && user.is_graduate(now) {
+            return None;
+        }
+
+        let class_id = user.class_id()?;
+        let has_role = self
+            .class_id_to_role_id
+            .iter()
+            .any(|(c, _)| c.eq_ignore_ascii_case(class_id));
+        if has_role {
+            return None;
+        }
+
+        create_class_ids()
+            .into_iter()
+            .find(|c| c.eq_ignore_ascii_case(class_id))
     }
 
     #[instrument(level = "trace", skip_all)]
@@ -191,6 +221,33 @@ mod tests {
     }
 
     #[test]
+    fn finds_only_existing_class_that_has_no_role() {
+        let service = service(Some(GRADUATE));
+        let find = |class_id| {
+            let user = user(class_id, SchoolAccountStatus::Active);
+            service.find_class_without_role(&user, Utc::now())
+        };
+
+        assert_eq!(find(Some("4c")).as_deref(), Some("4C"));
+        assert_eq!(find(Some("4A")), None);
+        assert_eq!(find(Some("Admin")), None);
+        assert_eq!(find(None), None);
+    }
+
+    #[test]
+    fn graduate_needs_no_class_role() {
+        let user = AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
+            graduate_override: Some(true),
+            ..user(Some("4C"), SchoolAccountStatus::Active).to_snapshot()
+        });
+
+        assert_eq!(
+            service(Some(GRADUATE)).find_class_without_role(&user, Utc::now()),
+            None,
+        );
+    }
+
+    #[test]
     fn former_student_has_no_student_roles_whatever_the_school_account_says() {
         for (class_id, status) in [
             (Some("4A"), SchoolAccountStatus::Active),
@@ -201,14 +258,16 @@ mod tests {
                 former_student: true,
                 ..user(class_id, status).to_snapshot()
             });
+            let service = service(Some(GRADUATE));
 
-            let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+            let diff = service.diff_roles(Some(&user), Utc::now());
 
             assert_eq!(diff.to_assign(), [EVERYONE]);
             assert_eq!(
                 diff.to_remove(),
                 [STUDENT, UNKNOWN_CLASS, GRADUATE, CLASS_4A, CLASS_4B],
             );
+            assert_eq!(service.find_class_without_role(&user, Utc::now()), None);
         }
     }
 
