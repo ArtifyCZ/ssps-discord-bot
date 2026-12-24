@@ -52,10 +52,7 @@ pub trait DiscordPort {
         role_id: RoleId,
     ) -> impl Future<Output = Result<Option<String>, DiscordError>> + Send;
 
-    fn find_class_role(
-        &self,
-        class_id: &str,
-    ) -> impl Future<Output = Result<Option<RoleId>, DiscordError>> + Send;
+    fn find_all_roles(&self) -> impl Future<Output = Result<Vec<Role>, DiscordError>> + Send;
 
     fn find_all_members(
         &self,

@@ -35,8 +35,9 @@ impl_sensitive_tuple_debug!(RefreshToken);
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct UserGroup {
     pub id: String,
+    /// Microsoft Graph returns `null` for the objects we are not permitted to read
     #[serde(rename = "displayName")]
-    pub name: String,
+    pub name: Option<String>,
     pub mail: Option<String>,
 }
 

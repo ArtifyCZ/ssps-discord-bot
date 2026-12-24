@@ -35,6 +35,7 @@ pub struct ApplicationPortLocator {
     pub(crate) everyone_roles: Vec<RoleId>,
     pub(crate) additional_student_roles: Vec<RoleId>,
     pub(crate) unknown_class_role_id: RoleId,
+    pub(crate) graduate_role_id: Option<RoleId>,
     pub(crate) invite_link: InviteLink,
     pub(crate) guild_id: GuildId,
     pub(crate) oauth_adapter_config: OAuthAdapterConfig,
@@ -150,6 +151,7 @@ impl Locator for ApplicationPortLocator {
             self.everyone_roles.clone(),
             self.additional_student_roles.clone(),
             self.unknown_class_role_id,
+            self.graduate_role_id,
         )
     }
 

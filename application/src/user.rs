@@ -1,8 +1,11 @@
-use application_ports::user::{AuthenticatedUserInfoDto, UserError, UserPort};
-use chrono::Duration;
+use application_ports::user::{
+    AuthenticatedUserInfoDto, SchoolAccountStatusDto, UserError, UserPort,
+};
+use chrono::{Duration, Utc};
 use domain::authentication::authenticated_user::{
     AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
+use domain::authentication::school_account_status::SchoolAccountStatus;
 use domain::jobs::role_sync_job::{
     RoleSyncRequestedRepository, RoleSyncRequestedRepositoryError, request_role_sync,
 };
@@ -79,6 +82,10 @@ where
             name: user.name().to_string(),
             email: user.email().to_string(),
             class_id: user.class_id().map(|s| s.to_string()),
+            last_class_id: user.last_class().map(|c| c.class_id.clone()),
+            school_account_status: map_school_account_status(user.school_account_status()),
+            is_graduate: user.is_graduate(Utc::now()),
+            is_former_student: user.is_former_student(),
             authenticated_at: user.authenticated_at(),
         }))
     }
@@ -105,6 +112,59 @@ where
         info!(user_id = user_id.0, "User info sync requested successfully");
 
         Ok(Duration::milliseconds(750))
+    }
+
+    #[instrument(level = "info", skip(self))]
+    async fn set_graduate(
+        &mut self,
+        user_id: UserId,
+        graduate: Option<bool>,
+    ) -> Result<(), UserError> {
+        let found = self
+            .authenticated_user_repository
+            .set_graduate_override(user_id, graduate)
+            .await
+            .map_err(map_user_repo_err)?;
+        if !found {
+            return Err(UserError::AuthenticatedUserNotFound);
+        }
+
+        info!(user_id = user_id.0, ?graduate, "Graduate status set");
+
+        self.refresh_user_roles(user_id).await
+    }
+
+    #[instrument(level = "info", skip(self))]
+    async fn set_former_student(
+        &mut self,
+        user_id: UserId,
+        former_student: bool,
+    ) -> Result<(), UserError> {
+        let found = self
+            .authenticated_user_repository
+            .set_former_student(user_id, former_student)
+            .await
+            .map_err(map_user_repo_err)?;
+        if !found {
+            return Err(UserError::AuthenticatedUserNotFound);
+        }
+
+        info!(
+            user_id = user_id.0,
+            former_student, "Former student status set"
+        );
+
+        self.refresh_user_roles(user_id).await
+    }
+}
+
+#[instrument(level = "trace", skip_all)]
+fn map_school_account_status(status: SchoolAccountStatus) -> SchoolAccountStatusDto {
+    match status {
+        SchoolAccountStatus::Active => SchoolAccountStatusDto::Active,
+        SchoolAccountStatus::TokenExpired => SchoolAccountStatusDto::TokenExpired,
+        SchoolAccountStatus::Disabled => SchoolAccountStatusDto::Disabled,
+        SchoolAccountStatus::Deleted => SchoolAccountStatusDto::Deleted,
     }
 }
 

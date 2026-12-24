@@ -1,44 +1,65 @@
-use crate::authentication::create_class_ids;
+use crate::class::class_id::{get_class_id, get_class_year};
 use domain_shared::authentication::UserGroup;
 use tracing::{instrument, warn};
 
-#[instrument(level = "trace")]
-pub fn find_class_group(groups: &[UserGroup]) -> Option<&UserGroup> {
-    let class_ids = create_class_ids();
+/// Finds the class the user attends by their groups.
+///
+/// If the user is still a member of their previous class, the class of the highest year wins.
+#[instrument(level = "trace", skip_all)]
+pub fn find_class_id(groups: &[UserGroup]) -> Option<String> {
+    let class_id = groups
+        .iter()
+        .filter_map(get_class_id)
+        .max_by_key(|class_id| get_class_year(class_id));
 
-    for group in groups {
-        if let Some(ref mail) = group.mail {
-            let mut mail = mail.split('@');
-            let local_part = mail.next().unwrap_or("").trim();
-            let domain_part = mail.next().unwrap_or("").trim();
-
-            for class_id in &class_ids {
-                if class_id.eq_ignore_ascii_case(local_part) && check_mail_domain_part(domain_part)
-                {
-                    return Some(group);
-                }
-            }
-        }
+    if class_id.is_none() {
+        warn!(
+            groups = ?groups,
+            "Should have found class group, but no class group found in user's groups",
+        );
     }
 
-    warn!(
-        groups = ?groups,
-        "Should have found class group, but no class group found in user's groups",
-    );
-
-    None
+    class_id
 }
 
-/// Checks if the domain part of a mail address matches the school domain.
-#[instrument(level = "trace")]
-fn check_mail_domain_part(domain_part: &str) -> bool {
-    let allowed_domain_parts = ["ssps.cz", "skola.ssps.cz"];
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for allowed_domain_part in &allowed_domain_parts {
-        if domain_part.trim().eq_ignore_ascii_case(allowed_domain_part) {
-            return true;
-        }
+    fn groups(mails: &[&str]) -> Vec<UserGroup> {
+        mails
+            .iter()
+            .map(|mail| UserGroup {
+                id: mail.to_string(),
+                name: None,
+                mail: Some(mail.to_string()),
+            })
+            .collect()
     }
 
-    false
+    #[test]
+    fn finds_class_among_other_groups() {
+        let groups = groups(&["studenti@ssps.cz", "2k@ssps.cz", "1A-matematika@ssps.cz"]);
+
+        assert_eq!(find_class_id(&groups).as_deref(), Some("2K"));
+    }
+
+    #[test]
+    fn prefers_current_class_over_previous_one() {
+        let expected = Some("C3A".to_string());
+
+        assert_eq!(
+            find_class_id(&groups(&["C2A@ssps.cz", "C3A@ssps.cz"])),
+            expected
+        );
+        assert_eq!(
+            find_class_id(&groups(&["C3A@ssps.cz", "C2A@ssps.cz"])),
+            expected
+        );
+    }
+
+    #[test]
+    fn no_class_group() {
+        assert_eq!(find_class_id(&groups(&["ucitele@ssps.cz"])), None);
+    }
 }

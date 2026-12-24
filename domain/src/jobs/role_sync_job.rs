@@ -29,6 +29,7 @@ pub fn request_periodic_role_sync(user_id: UserId) -> RoleSyncRequested {
     }
 }
 
+#[cfg_attr(feature = "mock", mockall::automock)]
 #[async_trait]
 pub trait RoleSyncRequestedRepository {
     async fn save(
