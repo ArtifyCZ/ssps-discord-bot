@@ -1,7 +1,7 @@
 use domain_shared::authentication::UserGroup;
 use tracing::instrument;
 
-const YEARS: u8 = 4;
+const FINAL_YEAR: u8 = 4;
 
 /// Class naming per campus: (prefixes, suffixes). The year goes in between, e.g. `3GA` or `C2B`.
 const CLASS_NAMING: [(&[&str], &[&str]); 2] = [
@@ -18,7 +18,7 @@ pub fn create_class_ids() -> Vec<String> {
 
     for (prefixes, suffixes) in CLASS_NAMING {
         for prefix in prefixes {
-            for year in 1..=YEARS {
+            for year in 1..=FINAL_YEAR {
                 for suffix in suffixes {
                     class_ids.push(format!("{prefix}{year}{suffix}"));
                 }
@@ -48,6 +48,13 @@ pub fn get_class_year(class_id: &str) -> Option<u8> {
         .chars()
         .find_map(|c| c.to_digit(10))
         .and_then(|year| year.try_into().ok())
+}
+
+/// Some fields of study at Radlická may take only three years. There is no way to tell them apart
+/// by the class ID, so their graduates have to be marked by an administrator.
+#[instrument(level = "trace")]
+pub fn is_final_year_class(class_id: &str) -> bool {
+    get_class_year(class_id) == Some(FINAL_YEAR)
 }
 
 /// Checks if the domain part of a mail address matches the school domain.
@@ -117,5 +124,12 @@ mod tests {
         ] {
             assert_eq!(get_class_id(&group(mail)), None, "{mail:?}");
         }
+    }
+
+    #[test]
+    fn only_fourth_year_is_final() {
+        assert!(is_final_year_class("4GA"));
+        assert!(is_final_year_class("C4B"));
+        assert!(!is_final_year_class("H3C"));
     }
 }

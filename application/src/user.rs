@@ -1,7 +1,7 @@
 use application_ports::user::{
     AuthenticatedUserInfoDto, SchoolAccountStatusDto, UserError, UserPort,
 };
-use chrono::Duration;
+use chrono::{Duration, Utc};
 use domain::authentication::authenticated_user::{
     AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
@@ -84,6 +84,7 @@ where
             class_id: user.class_id().map(|s| s.to_string()),
             last_class_id: user.last_class().map(|c| c.class_id.clone()),
             school_account_status: map_school_account_status(user.school_account_status()),
+            is_graduate: user.is_graduate(Utc::now()),
             authenticated_at: user.authenticated_at(),
         }))
     }
@@ -110,6 +111,26 @@ where
         info!(user_id = user_id.0, "User info sync requested successfully");
 
         Ok(Duration::milliseconds(750))
+    }
+
+    #[instrument(level = "info", skip(self))]
+    async fn set_graduate(
+        &mut self,
+        user_id: UserId,
+        graduate: Option<bool>,
+    ) -> Result<(), UserError> {
+        let found = self
+            .authenticated_user_repository
+            .set_graduate_override(user_id, graduate)
+            .await
+            .map_err(map_user_repo_err)?;
+        if !found {
+            return Err(UserError::AuthenticatedUserNotFound);
+        }
+
+        info!(user_id = user_id.0, ?graduate, "Graduate status set");
+
+        self.refresh_user_roles(user_id).await
     }
 }
 

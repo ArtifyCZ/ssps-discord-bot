@@ -8,7 +8,7 @@ the [Smíchov Secondary Technical School (SSPŠ)](https://ssps.cz).
 
 - Updating the server's information channel
 - Verification of students using the school's Azure Active Directory
-- Assigning class roles by the student's school account
+- Assigning class roles and the graduate role by the student's school account
 - Providing member information for server administrators
 
 ### Classes
@@ -23,6 +23,16 @@ To see why students have no class, run:
 ```sql
 SELECT school_account_status, COUNT(*) FROM authenticated_users WHERE class_id IS NULL GROUP BY 1;
 ```
+
+### Graduates
+
+If `GRADUATE_ROLE_ID` is set, a verified user without a class gets the graduate role instead of the class roles, if:
+
+- they were last seen in a fourth-year class, and either the school year is over or their school account is deleted,
+- or their school account is deleted, and the bot does not know their last class.
+
+An administrator can override this using the `/set-graduate` command. The bot takes the role away only from the users
+an administrator marked as non-graduates, so it is safe to assign it by hand to those who are not verified.
 
 # Contributing
 

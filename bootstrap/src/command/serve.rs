@@ -42,6 +42,9 @@ pub struct ServeArgs {
     pub additional_student_roles: String,
     #[arg(long, env = "UNKNOWN_CLASS_ROLE_ID")]
     pub unknown_class_role_id: u64,
+    /// The role for graduates, who are handled as students of an unknown class if not set
+    #[arg(long, env = "GRADUATE_ROLE_ID")]
+    pub graduate_role_id: Option<u64>,
 }
 
 #[instrument(level = "trace", skip(common_args, args))]
@@ -64,6 +67,7 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
         everyone_roles,
         additional_student_roles,
         unknown_class_role_id,
+        graduate_role_id,
     } = args;
     let guild = GuildId::new(guild);
     let authentication_callback_url = Url::parse(&authentication_callback_url)?;
@@ -81,6 +85,7 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
             .map(RoleId)
             .collect();
     let unknown_class_role_id = RoleId(unknown_class_role_id);
+    let graduate_role_id = graduate_role_id.map(RoleId);
 
     let oauth_adapter_config = OAuthAdapterConfig {
         client_id: oauth_client_id,
@@ -101,6 +106,7 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
         everyone_roles: everyone_roles.clone(),
         additional_student_roles: additional_student_roles.clone(),
         unknown_class_role_id,
+        graduate_role_id,
         invite_link: invite_link.clone(),
         guild_id: guild,
         oauth_adapter_config,

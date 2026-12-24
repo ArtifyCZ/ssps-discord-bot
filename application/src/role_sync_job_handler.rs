@@ -1,5 +1,5 @@
 use application_ports::role_sync_job_handler::{RoleSyncJobHandlerError, RoleSyncJobHandlerPort};
-use chrono::{Duration, TimeDelta};
+use chrono::{Duration, TimeDelta, Utc};
 use domain::authentication::authenticated_user::{
     AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
@@ -28,6 +28,7 @@ pub struct RoleSyncJobHandler<
     additional_student_roles: Vec<RoleId>,
     roles_diff_service: Option<(RolesDiffService, Instant)>,
     unknown_class_role_id: RoleId,
+    graduate_role_id: Option<RoleId>,
 }
 
 impl<TDiscordPort, TAuthenticatedUserRepository, TRoleSyncRequestedRepository>
@@ -45,6 +46,7 @@ where
         everyone_roles: Vec<RoleId>,
         additional_student_roles: Vec<RoleId>,
         unknown_class_role_id: RoleId,
+        graduate_role_id: Option<RoleId>,
     ) -> Self {
         Self {
             discord_port,
@@ -54,6 +56,7 @@ where
             additional_student_roles,
             roles_diff_service: None,
             unknown_class_role_id,
+            graduate_role_id,
         }
     }
 
@@ -104,7 +107,7 @@ where
 
         let assigned_roles = assigned_roles.iter().map(|r| r.role_id).collect::<Vec<_>>();
 
-        let mut role_diff = roles_diff_service.diff_roles(user.as_ref());
+        let mut role_diff = roles_diff_service.diff_roles(user.as_ref(), Utc::now());
         role_diff.optimize_by_already_assigned_roles(&assigned_roles);
 
         self.discord_port
@@ -142,6 +145,7 @@ where
             everyone_roles: self.everyone_roles.clone(),
             additional_student_roles: self.additional_student_roles.clone(),
             unknown_class_role_id: self.unknown_class_role_id,
+            graduate_role_id: self.graduate_role_id,
             class_id_to_role_id,
         })
     }

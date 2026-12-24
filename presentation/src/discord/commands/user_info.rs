@@ -59,6 +59,7 @@ pub async fn command<D: Sync + Locator>(
             class_id,
             last_class_id,
             school_account_status,
+            is_graduate,
             authenticated_at,
         }) => CreateEmbed::default()
             .title("Ověřený student".to_string())
@@ -81,6 +82,11 @@ pub async fn command<D: Sync + Locator>(
                 (
                     "Školní účet",
                     describe_school_account_status(school_account_status).to_string(),
+                    false,
+                ),
+                (
+                    "Absolvent",
+                    if is_graduate { "Ano" } else { "Ne" }.to_string(),
                     false,
                 ),
                 ("Ověřen", authenticated_at.to_rfc2822(), false),

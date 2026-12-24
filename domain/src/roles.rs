@@ -1,5 +1,6 @@
 use crate::authentication::authenticated_user::AuthenticatedUser;
 use crate::ports::discord::RoleDiff;
+use chrono::{DateTime, Utc};
 use domain_shared::discord::RoleId;
 use tracing::{instrument, warn};
 
@@ -7,17 +8,19 @@ pub struct RolesDiffService {
     pub everyone_roles: Vec<RoleId>,
     pub additional_student_roles: Vec<RoleId>,
     pub unknown_class_role_id: RoleId,
+    /// Graduates are handled as students of an unknown class if there is no role for them
+    pub graduate_role_id: Option<RoleId>,
     pub class_id_to_role_id: Vec<(String, RoleId)>,
 }
 
 impl RolesDiffService {
     #[instrument(level = "trace", skip_all)]
-    pub fn diff_roles(&self, user: Option<&AuthenticatedUser>) -> RoleDiff {
+    pub fn diff_roles(&self, user: Option<&AuthenticatedUser>, now: DateTime<Utc>) -> RoleDiff {
         let mut diff = RoleDiff::default();
 
         self.diff_everyone_roles(&mut diff);
         self.diff_additional_student_roles(user, &mut diff);
-        self.diff_class_roles(user, &mut diff);
+        self.diff_class_roles(user, now, &mut diff);
 
         diff
     }
@@ -41,7 +44,12 @@ impl RolesDiffService {
     }
 
     #[instrument(level = "trace", skip_all)]
-    fn diff_class_roles(&self, user: Option<&AuthenticatedUser>, diff: &mut RoleDiff) {
+    fn diff_class_roles(
+        &self,
+        user: Option<&AuthenticatedUser>,
+        now: DateTime<Utc>,
+        diff: &mut RoleDiff,
+    ) {
         diff.remove(self.unknown_class_role_id);
 
         for (_, role_id) in &self.class_id_to_role_id {
@@ -51,6 +59,18 @@ impl RolesDiffService {
         let Some(user) = user else {
             return;
         };
+
+        if let Some(graduate_role_id) = self.graduate_role_id {
+            if user.is_graduate(now) {
+                diff.assign(graduate_role_id);
+                return;
+            }
+
+            // Otherwise the role is left alone, as it may have been assigned by hand
+            if user.graduate_override() == Some(false) {
+                diff.remove(graduate_role_id);
+            }
+        }
 
         let class_role_id = self
             .get_class_role_id(user)
@@ -85,26 +105,27 @@ mod tests {
     use crate::authentication::authenticated_user::{AuthenticatedUserSnapshot, LastClass};
     use crate::authentication::school_account_status::SchoolAccountStatus;
     use crate::ports::oauth::OAuthToken;
-    use chrono::Utc;
     use domain_shared::authentication::{AccessToken, RefreshToken};
     use domain_shared::discord::UserId;
 
     const EVERYONE: RoleId = RoleId(1);
     const STUDENT: RoleId = RoleId(2);
     const UNKNOWN_CLASS: RoleId = RoleId(3);
-    const CLASS_4A: RoleId = RoleId(4);
-    const CLASS_4B: RoleId = RoleId(5);
+    const GRADUATE: RoleId = RoleId(4);
+    const CLASS_4A: RoleId = RoleId(5);
+    const CLASS_4B: RoleId = RoleId(6);
 
-    fn service() -> RolesDiffService {
+    fn service(graduate_role_id: Option<RoleId>) -> RolesDiffService {
         RolesDiffService {
             everyone_roles: vec![EVERYONE],
             additional_student_roles: vec![STUDENT],
             unknown_class_role_id: UNKNOWN_CLASS,
+            graduate_role_id,
             class_id_to_role_id: vec![("4A".to_string(), CLASS_4A), ("4B".to_string(), CLASS_4B)],
         }
     }
 
-    fn user(class_id: Option<&str>) -> AuthenticatedUser {
+    fn user(class_id: Option<&str>, status: SchoolAccountStatus) -> AuthenticatedUser {
         AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
             user_id: UserId(1),
             name: "Test".to_string(),
@@ -119,27 +140,68 @@ mod tests {
                 class_id: "4A".to_string(),
                 seen_at: Utc::now(),
             }),
-            school_account_status: SchoolAccountStatus::Active,
+            school_account_status: status,
+            graduate_override: None,
             authenticated_at: Utc::now(),
         })
     }
 
     #[test]
     fn student_gets_only_their_class() {
-        let user = user(Some("4A"));
+        let user = user(Some("4A"), SchoolAccountStatus::Active);
 
-        let diff = service().diff_roles(Some(&user));
+        let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
 
         assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, CLASS_4A]);
         assert_eq!(diff.to_remove(), [UNKNOWN_CLASS, CLASS_4B]);
     }
 
     #[test]
-    fn class_without_discord_role_is_unknown() {
-        let user = user(Some("4C"));
+    fn graduate_role_replaces_class_roles() {
+        let user = user(None, SchoolAccountStatus::Deleted);
 
-        let diff = service().diff_roles(Some(&user));
+        let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+
+        assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, GRADUATE]);
+        assert_eq!(diff.to_remove(), [UNKNOWN_CLASS, CLASS_4A, CLASS_4B]);
+    }
+
+    #[test]
+    fn graduate_without_graduate_role_configured_has_unknown_class() {
+        let user = user(None, SchoolAccountStatus::Deleted);
+
+        let diff = service(None).diff_roles(Some(&user), Utc::now());
 
         assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, UNKNOWN_CLASS]);
+    }
+
+    #[test]
+    fn class_without_discord_role_is_unknown() {
+        let user = user(Some("4C"), SchoolAccountStatus::Active);
+
+        let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+
+        assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, UNKNOWN_CLASS]);
+    }
+
+    #[test]
+    fn graduate_role_assigned_by_hand_is_left_alone() {
+        let diff = service(Some(GRADUATE)).diff_roles(None, Utc::now());
+
+        assert!(!diff.to_remove().contains(&GRADUATE));
+        assert!(diff.to_remove().contains(&STUDENT));
+    }
+
+    #[test]
+    fn graduate_role_is_removed_by_administrator_decision() {
+        let user = AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
+            graduate_override: Some(false),
+            ..user(None, SchoolAccountStatus::Deleted).to_snapshot()
+        });
+
+        let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+
+        assert!(diff.to_remove().contains(&GRADUATE));
+        assert!(diff.to_assign().contains(&UNKNOWN_CLASS));
     }
 }

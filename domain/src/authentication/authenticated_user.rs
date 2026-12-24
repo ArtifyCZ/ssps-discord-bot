@@ -1,5 +1,6 @@
 use crate::authentication::school_account_status::SchoolAccountStatus;
 use crate::authentication::user_authentication_request::UserAuthenticationRequest;
+use crate::class::class_id::is_final_year_class;
 use crate::class::school_year::school_year;
 use crate::ports::oauth::OAuthToken;
 use async_trait::async_trait;
@@ -19,6 +20,8 @@ pub struct AuthenticatedUser {
     /// The last class we have seen the user in, kept even after they leave it
     last_class: Option<LastClass>,
     school_account_status: SchoolAccountStatus,
+    /// Decision of an administrator, which takes precedence over the automatic detection
+    graduate_override: Option<bool>,
     authenticated_at: DateTime<Utc>,
 }
 
@@ -75,6 +78,11 @@ impl AuthenticatedUser {
         self.school_account_status
     }
 
+    #[instrument(level = "trace", skip(self))]
+    pub fn graduate_override(&self) -> Option<bool> {
+        self.graduate_override
+    }
+
     /// Updates the class by what the user's readable school account says.
     #[instrument(level = "trace", skip(self))]
     pub fn update_class(&mut self, class_id: Option<String>, now: DateTime<Utc>) {
@@ -115,6 +123,32 @@ impl AuthenticatedUser {
         if self.last_class.is_none() {
             self.last_class = previous.last_class.clone();
         }
+        self.graduate_override = previous.graduate_override;
+    }
+
+    /// Unless an administrator decided otherwise, a graduate is a user without a class who either:
+    /// - was last seen in a final-year class, and the school year is over or the account is deleted,
+    /// - or has their account deleted, and we do not know what class they attended.
+    ///
+    /// Users with a deleted account who were last seen in a lower year left the school early.
+    #[instrument(level = "trace", skip(self))]
+    pub fn is_graduate(&self, now: DateTime<Utc>) -> bool {
+        if let Some(graduate) = self.graduate_override {
+            return graduate;
+        }
+
+        if self.class_id.is_some() {
+            return false;
+        }
+
+        let account_deleted = self.school_account_status == SchoolAccountStatus::Deleted;
+        match &self.last_class {
+            Some(LastClass { class_id, seen_at }) => {
+                let school_year_over = school_year(*seen_at) < school_year(now);
+                is_final_year_class(class_id) && (school_year_over || account_deleted)
+            }
+            None => account_deleted,
+        }
     }
 
     #[instrument(level = "trace", skip(self))]
@@ -138,6 +172,7 @@ pub fn create_user_from_successful_authentication(
         class_id: None,
         last_class: None,
         school_account_status: SchoolAccountStatus::Active,
+        graduate_override: None,
         authenticated_at: Utc::now(),
     }
 }
@@ -153,6 +188,7 @@ impl AuthenticatedUser {
             class_id: snapshot.class_id,
             last_class: snapshot.last_class,
             school_account_status: snapshot.school_account_status,
+            graduate_override: snapshot.graduate_override,
             authenticated_at: snapshot.authenticated_at,
         }
     }
@@ -167,6 +203,7 @@ impl AuthenticatedUser {
             class_id: self.class_id.clone(),
             last_class: self.last_class.clone(),
             school_account_status: self.school_account_status,
+            graduate_override: self.graduate_override,
             authenticated_at: self.authenticated_at,
         }
     }
@@ -181,13 +218,22 @@ pub struct AuthenticatedUserSnapshot {
     pub class_id: Option<String>,
     pub last_class: Option<LastClass>,
     pub school_account_status: SchoolAccountStatus,
+    pub graduate_override: Option<bool>,
     pub authenticated_at: DateTime<Utc>,
 }
 
 #[cfg_attr(feature = "mock", mockall::automock)]
 #[async_trait]
 pub trait AuthenticatedUserRepository {
+    /// Does not update the graduate override of an already saved user, so that a running sync does
+    /// not revert the decision of an administrator.
     async fn save(&self, user: &AuthenticatedUser) -> Result<(), AuthenticatedUserRepositoryError>;
+    /// Returns false if there is no such user.
+    async fn set_graduate_override(
+        &self,
+        user_id: UserId,
+        graduate: Option<bool>,
+    ) -> Result<bool, AuthenticatedUserRepositoryError>;
     async fn remove(&self, user_id: UserId) -> Result<(), AuthenticatedUserRepositoryError>;
     async fn find_all(&self) -> Result<Vec<AuthenticatedUser>, AuthenticatedUserRepositoryError>;
     async fn find_by_user_id(
@@ -229,6 +275,7 @@ mod tests {
             class_id: None,
             last_class: None,
             school_account_status: SchoolAccountStatus::Active,
+            graduate_override: None,
             authenticated_at: at(2026, 10),
         }
     }
@@ -248,6 +295,7 @@ mod tests {
 
         user.mark_school_account_unreadable(SchoolAccountStatus::TokenExpired, at(2027, 9));
         assert_eq!(user.class_id(), None);
+        assert!(!user.is_graduate(at(2027, 9)));
     }
 
     #[test]
@@ -257,17 +305,77 @@ mod tests {
 
             user.mark_school_account_unreadable(status, at(2026, 11));
 
-            assert_eq!(user.class_id(), None, "{status:?}");
+            assert_eq!(user.class_id(), None);
+            assert!(!user.is_graduate(at(2026, 11)), "{status:?}");
         }
     }
 
     #[test]
+    fn final_year_student_graduates_when_the_account_is_deleted() {
+        let mut user = user_seen_in("4A", at(2027, 6));
+
+        user.mark_school_account_unreadable(SchoolAccountStatus::Deleted, at(2027, 7));
+
+        assert!(user.is_graduate(at(2027, 7)));
+    }
+
+    #[test]
+    fn final_year_student_graduates_when_the_school_year_ends() {
+        let mut user = user_seen_in("C4B", at(2027, 6));
+
+        user.update_class(None, at(2027, 7));
+        assert!(!user.is_graduate(at(2027, 7)));
+
+        user.update_class(None, at(2027, 9));
+        assert!(user.is_graduate(at(2027, 9)));
+    }
+
+    #[test]
+    fn student_repeating_the_final_year_is_not_a_graduate() {
+        let mut user = user_seen_in("4A", at(2027, 6));
+
+        user.update_class(Some("4B".to_string()), at(2027, 9));
+
+        assert!(!user.is_graduate(at(2027, 9)));
+    }
+
+    #[test]
+    fn unknown_last_class_makes_a_graduate_only_if_the_account_is_deleted() {
+        for (status, expected) in [
+            (SchoolAccountStatus::Active, false),
+            (SchoolAccountStatus::TokenExpired, false),
+            (SchoolAccountStatus::Disabled, false),
+            (SchoolAccountStatus::Deleted, true),
+        ] {
+            let mut user = user();
+            user.school_account_status = status;
+
+            assert_eq!(user.is_graduate(at(2026, 12)), expected, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn administrator_has_the_last_word() {
+        let mut user = user_seen_in("H3C", at(2027, 6));
+        user.graduate_override = Some(true);
+        assert!(user.is_graduate(at(2027, 7)));
+
+        user.school_account_status = SchoolAccountStatus::Deleted;
+        user.class_id = None;
+        user.last_class = None;
+        user.graduate_override = Some(false);
+        assert!(!user.is_graduate(at(2027, 7)));
+    }
+
+    #[test]
     fn repeated_verification_keeps_history() {
-        let previous = user_seen_in("4A", at(2026, 6));
+        let mut previous = user_seen_in("4A", at(2026, 6));
+        previous.graduate_override = Some(true);
         let mut user = user();
 
         user.inherit_history(&previous);
 
         assert_eq!(user.last_class(), previous.last_class());
+        assert_eq!(user.graduate_override(), Some(true));
     }
 }

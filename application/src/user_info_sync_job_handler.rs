@@ -290,6 +290,7 @@ mod tests {
                         seen_at: Utc::now(),
                     }),
                     school_account_status: SchoolAccountStatus::Active,
+                    graduate_override: None,
                     authenticated_at: Utc::now(),
                 },
             )))
