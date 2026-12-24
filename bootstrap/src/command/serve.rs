@@ -1,7 +1,7 @@
 use crate::locator;
 use anyhow::anyhow;
 use clap::Args;
-use domain_shared::discord::{ChannelId, InviteLink, RoleId};
+use domain_shared::discord::{InviteLink, RoleId};
 use infrastructure::oauth::{OAuthAdapterConfig, TenantId};
 use oauth2::{ClientId, ClientSecret};
 use presentation::api::run_api;
@@ -45,16 +45,6 @@ pub struct ServeArgs {
     /// The role for graduates, who are handled as students of an unknown class if not set
     #[arg(long, env = "GRADUATE_ROLE_ID")]
     pub graduate_role_id: Option<u64>,
-    /// The channel to repost artworks from Space Gallery to, which is turned off if not set
-    #[arg(long, env = "REPOST_CHANNEL_ID")]
-    pub repost_channel_id: Option<u64>,
-    /// The URL Space Gallery serves the list of uploaded artworks at
-    #[arg(
-        long,
-        env = "SPACE_GALLERY_STATE_URL",
-        default_value = "https://spacegallery-votes.74zxfk87sg.workers.dev/state"
-    )]
-    pub space_gallery_state_url: String,
 }
 
 #[instrument(level = "trace", skip(common_args, args))]
@@ -78,8 +68,6 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
         additional_student_roles,
         unknown_class_role_id,
         graduate_role_id,
-        repost_channel_id,
-        space_gallery_state_url,
     } = args;
     let guild = GuildId::new(guild);
     let authentication_callback_url = Url::parse(&authentication_callback_url)?;
@@ -98,7 +86,6 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
             .collect();
     let unknown_class_role_id = RoleId(unknown_class_role_id);
     let graduate_role_id = graduate_role_id.map(RoleId);
-    let repost_channel_id = repost_channel_id.map(ChannelId);
 
     let oauth_adapter_config = OAuthAdapterConfig {
         client_id: oauth_client_id,
@@ -120,8 +107,6 @@ pub async fn run(common_args: CommonArgs, args: ServeArgs) -> anyhow::Result<()>
         additional_student_roles: additional_student_roles.clone(),
         unknown_class_role_id,
         graduate_role_id,
-        repost_channel_id,
-        space_gallery_state_url,
         invite_link: invite_link.clone(),
         guild_id: guild,
         oauth_adapter_config,

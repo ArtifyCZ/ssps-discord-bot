@@ -1,7 +1,6 @@
 mod create_action_row;
 mod create_attachment;
 mod create_button;
-mod create_embed;
 mod create_message;
 mod role;
 mod role_diff;
@@ -9,7 +8,6 @@ mod role_diff;
 pub use create_action_row::CreateActionRow;
 pub use create_attachment::CreateAttachment;
 pub use create_button::{ButtonId, ButtonKind, CreateButton};
-pub use create_embed::CreateEmbed;
 pub use create_message::CreateMessage;
 pub use domain_shared::discord::ChannelId;
 use domain_shared::discord::{RoleId, UserId};

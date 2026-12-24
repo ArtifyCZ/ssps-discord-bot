@@ -9,7 +9,6 @@ the [Smíchov Secondary Technical School (SSPŠ)](https://ssps.cz).
 - Updating the server's information channel
 - Verification of students using the school's Azure Active Directory
 - Assigning class roles and the graduate role by the student's school account
-- Reposting new artworks from [Space Gallery](https://spacegallery.cz)
 - Providing member information for server administrators
 
 ### Classes
@@ -42,15 +41,6 @@ An administrator can mark a verified user as no longer being a student using the
 takes the student and class roles away from them and does not give them back, even if their school account still works or
 they verify again, until an administrator reverts it by the same command. They do not get the graduate role either,
 unless an administrator assigns it to them using `/set-graduate`.
-
-### Reposting
-
-If `REPOST_CHANNEL_ID` is set, new artworks from Space Gallery are reposted to the channel. Uploads to the gallery are
-not approved by anyone, so they are reposted after an hour to give its moderators time to remove the inappropriate
-ones.
-
-Reddit is not supported. It has shut down its RSS feeds and does not give out new API keys. To repost from a
-subreddit, its moderator has to install an app that forwards new posts to a Discord webhook.
 
 # Contributing
 

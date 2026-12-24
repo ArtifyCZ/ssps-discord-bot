@@ -253,7 +253,6 @@ dependencies = [
  "chrono",
  "domain",
  "domain-shared",
- "mockall",
  "tokio",
  "tracing",
 ]

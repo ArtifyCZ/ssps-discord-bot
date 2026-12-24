@@ -1,6 +1,5 @@
 use crate::discord::create_attachment::domain_to_serenity_create_attachment;
 use crate::discord::create_button::domain_to_serenity_create_button;
-use crate::discord::create_embed::domain_to_serenity_create_embed;
 use domain::ports::discord::{CreateActionRow, CreateMessage};
 use poise::serenity_prelude as serenity;
 use tracing::instrument;
@@ -9,7 +8,6 @@ use tracing::instrument;
 pub fn domain_to_serenity_create_message(message: CreateMessage) -> serenity::CreateMessage {
     let CreateMessage {
         content,
-        embed,
         attachments,
         action_rows,
     } = message;
@@ -18,10 +16,6 @@ pub fn domain_to_serenity_create_message(message: CreateMessage) -> serenity::Cr
 
     if let Some(content) = content {
         message = message.content(content);
-    }
-
-    if let Some(embed) = embed {
-        message = message.embed(domain_to_serenity_create_embed(embed));
     }
 
     for attachment in attachments {

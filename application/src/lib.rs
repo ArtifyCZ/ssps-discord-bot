@@ -1,5 +1,4 @@
 pub mod authentication;
-pub mod gallery_repost_handler;
 pub mod information_channel;
 pub mod periodic_scheduling_handler;
 pub mod role_sync_job_handler;

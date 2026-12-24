@@ -1,12 +1,10 @@
 use application::authentication::AuthenticationService;
-use application::gallery_repost_handler::GalleryRepostHandler;
 use application::information_channel::InformationChannelService;
 use application::periodic_scheduling_handler::PeriodicSchedulingHandler;
 use application::role_sync_job_handler::RoleSyncJobHandler;
 use application::user::UserService;
 use application::user_info_sync_job_handler::UserInfoSyncJobHandler;
 use application_ports::authentication::AuthenticationPort;
-use application_ports::gallery_repost_handler::GalleryRepostHandlerPort;
 use application_ports::information_channel::InformationChannelPort;
 use application_ports::periodic_scheduling_handler::PeriodicSchedulingHandlerPort;
 use application_ports::role_sync_job_handler::RoleSyncJobHandlerPort;
@@ -19,13 +17,11 @@ use domain::jobs::role_sync_job::RoleSyncRequestedRepository;
 use domain::jobs::user_info_sync_job::UserInfoSyncRequestedRepository;
 use domain::ports::discord::DiscordPort;
 use domain::ports::oauth::OAuthPort;
-use domain_shared::discord::{ChannelId, InviteLink, RoleId};
+use domain_shared::discord::{InviteLink, RoleId};
 use infrastructure::authentication::archived_authenticated_user::PostgresArchivedAuthenticatedUserRepository;
 use infrastructure::authentication::authenticated_user::PostgresAuthenticatedUserRepository;
 use infrastructure::authentication::user_authentication_request::PostgresUserAuthenticationRequestRepository;
 use infrastructure::discord::DiscordAdapter;
-use infrastructure::gallery::SpaceGalleryAdapter;
-use infrastructure::gallery::reposted_artwork_repository::PostgresRepostedArtworkRepository;
 use infrastructure::jobs::role_sync_job_repository::PostgresRoleSyncRequestedRepository;
 use infrastructure::jobs::user_info_sync_job_repository::PostgresUserInfoSyncRequestedRepository;
 use infrastructure::oauth::{OAuthAdapter, OAuthAdapterConfig};
@@ -40,8 +36,6 @@ pub struct ApplicationPortLocator {
     pub(crate) additional_student_roles: Vec<RoleId>,
     pub(crate) unknown_class_role_id: RoleId,
     pub(crate) graduate_role_id: Option<RoleId>,
-    pub(crate) repost_channel_id: Option<ChannelId>,
-    pub(crate) space_gallery_state_url: String,
     pub(crate) invite_link: InviteLink,
     pub(crate) guild_id: GuildId,
     pub(crate) oauth_adapter_config: OAuthAdapterConfig,
@@ -171,20 +165,6 @@ impl Locator for ApplicationPortLocator {
             self.user_info_sync_requested_repository(),
             self.oauth_adapter(),
         )
-    }
-
-    #[instrument(level = "trace", skip(self))]
-    fn create_gallery_repost_handler_port(
-        &self,
-    ) -> Option<impl GalleryRepostHandlerPort + Send + Sync> {
-        let channel_id = self.repost_channel_id?;
-
-        Some(GalleryRepostHandler::new(
-            self.discord_adapter(),
-            SpaceGalleryAdapter::new(&self.space_gallery_state_url),
-            PostgresRepostedArtworkRepository::new(&self.postgres_pool),
-            channel_id,
-        ))
     }
 
     #[instrument(level = "trace", skip(self))]

@@ -1,7 +1,6 @@
 mod channel_id;
 mod create_attachment;
 mod create_button;
-mod create_embed;
 mod create_message;
 mod role_id;
 mod user_id;
