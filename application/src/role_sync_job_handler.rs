@@ -10,7 +10,11 @@ use domain::jobs::role_sync_job::{
 use domain::ports::discord::{DiscordError, DiscordPort};
 use domain::roles::RolesDiffService;
 use domain_shared::discord::RoleId;
-use tracing::{error, info, instrument, warn};
+use std::time::Instant;
+use tracing::{error, info, instrument};
+
+/// How long it may take to notice that a class role was created or deleted
+const ROLES_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 pub struct RoleSyncJobHandler<
     TDiscordPort,
@@ -22,8 +26,7 @@ pub struct RoleSyncJobHandler<
     role_sync_requested_repository: TRoleSyncRequestedRepository,
     everyone_roles: Vec<RoleId>,
     additional_student_roles: Vec<RoleId>,
-    class_ids: Vec<String>,
-    roles_diff_service: Option<RolesDiffService>,
+    roles_diff_service: Option<(RolesDiffService, Instant)>,
     unknown_class_role_id: RoleId,
 }
 
@@ -43,15 +46,12 @@ where
         additional_student_roles: Vec<RoleId>,
         unknown_class_role_id: RoleId,
     ) -> Self {
-        let class_ids = create_class_ids();
-
         Self {
             discord_port,
             authenticated_user_repository,
             role_sync_requested_repository,
             everyone_roles,
             additional_student_roles,
-            class_ids,
             roles_diff_service: None,
             unknown_class_role_id,
         }
@@ -70,11 +70,15 @@ where
             tokio::time::sleep(WAIT_TICK_DURATION.to_std().unwrap()).await;
         }
 
-        if self.roles_diff_service.is_none() {
+        let is_outdated = self
+            .roles_diff_service
+            .as_ref()
+            .is_none_or(|(_, created_at)| created_at.elapsed() >= ROLES_REFRESH_INTERVAL);
+        if is_outdated {
             let roles_diff_service = self.create_roles_diff_service().await?;
-            self.roles_diff_service = Some(roles_diff_service);
+            self.roles_diff_service = Some((roles_diff_service, Instant::now()));
         }
-        let roles_diff_service = self.roles_diff_service.as_ref().ok_or_else(|| {
+        let (roles_diff_service, _) = self.roles_diff_service.as_ref().ok_or_else(|| {
             error!("Unreachable: roles_diff_service is None, but it should be Some at this point");
             RoleSyncJobHandlerError::TemporaryUnavailable
         })?;
@@ -118,33 +122,26 @@ where
 
     #[instrument(level = "trace", skip(self))]
     async fn create_roles_diff_service(&self) -> Result<RolesDiffService, RoleSyncJobHandlerError> {
-        let mut class_id_to_role_id = Vec::new();
+        let roles = self
+            .discord_port
+            .find_all_roles()
+            .await
+            .map_err(map_discord_err)?;
 
-        for class_id in &self.class_ids {
-            let role_id = self
-                .discord_port
-                .find_class_role(class_id)
-                .await
-                .map_err(map_discord_err)?;
-
-            match role_id {
-                Some(role_id) => {
-                    class_id_to_role_id.push((class_id.to_string(), role_id));
-                }
-                None => {
-                    warn!(
-                        "Discord role for class '{}' does not exist, users from this class will get the unknown class role",
-                        class_id
-                    );
-                }
-            }
-        }
+        let class_id_to_role_id = create_class_ids()
+            .into_iter()
+            .filter_map(|class_id| {
+                let role = roles
+                    .iter()
+                    .find(|role| role.name.eq_ignore_ascii_case(&class_id))?;
+                Some((class_id, role.role_id))
+            })
+            .collect();
 
         Ok(RolesDiffService {
             everyone_roles: self.everyone_roles.clone(),
             additional_student_roles: self.additional_student_roles.clone(),
             unknown_class_role_id: self.unknown_class_role_id,
-            class_ids: self.class_ids.clone(),
             class_id_to_role_id,
         })
     }

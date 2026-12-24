@@ -1,7 +1,7 @@
 use crate::application_ports::Locator;
 use crate::discord::{Context, Error};
-use application_ports::user::AuthenticatedUserInfoDto;
 use application_ports::user::UserPort;
+use application_ports::user::{AuthenticatedUserInfoDto, SchoolAccountStatusDto};
 use domain_shared::discord::UserId;
 use poise::CreateReply;
 use poise::serenity_prelude as serenity;
@@ -57,6 +57,8 @@ pub async fn command<D: Sync + Locator>(
             name,
             email,
             class_id,
+            last_class_id,
+            school_account_status,
             authenticated_at,
         }) => CreateEmbed::default()
             .title("Ověřený student".to_string())
@@ -69,6 +71,16 @@ pub async fn command<D: Sync + Locator>(
                 (
                     "Třída",
                     class_id.unwrap_or_else(|| "N/A".to_string()),
+                    false,
+                ),
+                (
+                    "Poslední známá třída",
+                    last_class_id.unwrap_or_else(|| "N/A".to_string()),
+                    false,
+                ),
+                (
+                    "Školní účet",
+                    describe_school_account_status(school_account_status).to_string(),
                     false,
                 ),
                 ("Ověřen", authenticated_at.to_rfc2822(), false),
@@ -89,4 +101,14 @@ pub async fn command<D: Sync + Locator>(
     ctx.send(reply).await?;
 
     Ok(())
+}
+
+#[instrument(level = "trace", skip_all)]
+fn describe_school_account_status(status: SchoolAccountStatusDto) -> &'static str {
+    match status {
+        SchoolAccountStatusDto::Active => "Aktivní",
+        SchoolAccountStatusDto::TokenExpired => "Vypršelo přihlášení, je potřeba se znovu ověřit",
+        SchoolAccountStatusDto::Disabled => "Zablokovaný",
+        SchoolAccountStatusDto::Deleted => "Smazaný",
+    }
 }

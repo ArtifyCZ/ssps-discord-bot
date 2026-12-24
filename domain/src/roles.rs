@@ -1,13 +1,12 @@
 use crate::authentication::authenticated_user::AuthenticatedUser;
 use crate::ports::discord::RoleDiff;
 use domain_shared::discord::RoleId;
-use tracing::{error, instrument};
+use tracing::{instrument, warn};
 
 pub struct RolesDiffService {
     pub everyone_roles: Vec<RoleId>,
     pub additional_student_roles: Vec<RoleId>,
     pub unknown_class_role_id: RoleId,
-    pub class_ids: Vec<String>,
     pub class_id_to_role_id: Vec<(String, RoleId)>,
 }
 
@@ -63,19 +62,84 @@ impl RolesDiffService {
     #[instrument(level = "trace", skip_all)]
     fn get_class_role_id(&self, user: &AuthenticatedUser) -> Option<RoleId> {
         let class_id = user.class_id()?;
-        let (_, role_id) = self
+        let role_id = self
             .class_id_to_role_id
             .iter()
             .find(|(c, _)| c.eq_ignore_ascii_case(class_id))
-            .or_else(|| {
-                error!(
-                    "Not found class role for class id {:?} for user {:?}: {:?}",
-                    class_id,
-                    user.user_id(),
-                    self.class_id_to_role_id,
-                );
-                None
-            })?;
-        Some(*role_id)
+            .map(|(_, role_id)| *role_id);
+
+        if role_id.is_none() {
+            warn!(
+                user_id = user.user_id().0,
+                class_id, "There is no Discord role for the user's class",
+            );
+        }
+
+        role_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authentication::authenticated_user::{AuthenticatedUserSnapshot, LastClass};
+    use crate::authentication::school_account_status::SchoolAccountStatus;
+    use crate::ports::oauth::OAuthToken;
+    use chrono::Utc;
+    use domain_shared::authentication::{AccessToken, RefreshToken};
+    use domain_shared::discord::UserId;
+
+    const EVERYONE: RoleId = RoleId(1);
+    const STUDENT: RoleId = RoleId(2);
+    const UNKNOWN_CLASS: RoleId = RoleId(3);
+    const CLASS_4A: RoleId = RoleId(4);
+    const CLASS_4B: RoleId = RoleId(5);
+
+    fn service() -> RolesDiffService {
+        RolesDiffService {
+            everyone_roles: vec![EVERYONE],
+            additional_student_roles: vec![STUDENT],
+            unknown_class_role_id: UNKNOWN_CLASS,
+            class_id_to_role_id: vec![("4A".to_string(), CLASS_4A), ("4B".to_string(), CLASS_4B)],
+        }
+    }
+
+    fn user(class_id: Option<&str>) -> AuthenticatedUser {
+        AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
+            user_id: UserId(1),
+            name: "Test".to_string(),
+            email: "test@example.com".to_string(),
+            oauth_token: OAuthToken {
+                access_token: AccessToken("access".to_string()),
+                expires_at: Utc::now(),
+                refresh_token: RefreshToken("refresh".to_string()),
+            },
+            class_id: class_id.map(|c| c.to_string()),
+            last_class: Some(LastClass {
+                class_id: "4A".to_string(),
+                seen_at: Utc::now(),
+            }),
+            school_account_status: SchoolAccountStatus::Active,
+            authenticated_at: Utc::now(),
+        })
+    }
+
+    #[test]
+    fn student_gets_only_their_class() {
+        let user = user(Some("4A"));
+
+        let diff = service().diff_roles(Some(&user));
+
+        assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, CLASS_4A]);
+        assert_eq!(diff.to_remove(), [UNKNOWN_CLASS, CLASS_4B]);
+    }
+
+    #[test]
+    fn class_without_discord_role_is_unknown() {
+        let user = user(Some("4C"));
+
+        let diff = service().diff_roles(Some(&user));
+
+        assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, UNKNOWN_CLASS]);
     }
 }

@@ -1,8 +1,11 @@
-use application_ports::user::{AuthenticatedUserInfoDto, UserError, UserPort};
+use application_ports::user::{
+    AuthenticatedUserInfoDto, SchoolAccountStatusDto, UserError, UserPort,
+};
 use chrono::Duration;
 use domain::authentication::authenticated_user::{
     AuthenticatedUserRepository, AuthenticatedUserRepositoryError,
 };
+use domain::authentication::school_account_status::SchoolAccountStatus;
 use domain::jobs::role_sync_job::{
     RoleSyncRequestedRepository, RoleSyncRequestedRepositoryError, request_role_sync,
 };
@@ -79,6 +82,8 @@ where
             name: user.name().to_string(),
             email: user.email().to_string(),
             class_id: user.class_id().map(|s| s.to_string()),
+            last_class_id: user.last_class().map(|c| c.class_id.clone()),
+            school_account_status: map_school_account_status(user.school_account_status()),
             authenticated_at: user.authenticated_at(),
         }))
     }
@@ -105,6 +110,16 @@ where
         info!(user_id = user_id.0, "User info sync requested successfully");
 
         Ok(Duration::milliseconds(750))
+    }
+}
+
+#[instrument(level = "trace", skip_all)]
+fn map_school_account_status(status: SchoolAccountStatus) -> SchoolAccountStatusDto {
+    match status {
+        SchoolAccountStatus::Active => SchoolAccountStatusDto::Active,
+        SchoolAccountStatus::TokenExpired => SchoolAccountStatusDto::TokenExpired,
+        SchoolAccountStatus::Disabled => SchoolAccountStatusDto::Disabled,
+        SchoolAccountStatus::Deleted => SchoolAccountStatusDto::Deleted,
     }
 }
 

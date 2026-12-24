@@ -1,4 +1,5 @@
 use application_ports::authentication::{AuthenticationError, AuthenticationPort};
+use chrono::Utc;
 use domain::authentication::archived_authenticated_user::{
     ArchivedAuthenticatedUserRepository, ArchivedAuthenticatedUserRepositoryError,
     create_archived_authenticated_user_from_user,
@@ -11,6 +12,7 @@ use domain::authentication::user_authentication_request::{
     UserAuthenticationRequestRepository, UserAuthenticationRequestRepositoryError,
     create_user_authentication_request,
 };
+use domain::class::class_group::find_class_id;
 use domain::jobs::role_sync_job::{
     RoleSyncRequestedRepository, RoleSyncRequestedRepositoryError, request_role_sync,
 };
@@ -120,10 +122,12 @@ where
             .await
             .map_err(|err| match err {
                 OAuthError::OAuthUnavailable => AuthenticationError::TemporaryUnavailable,
-                OAuthError::TokenExpired => {
+                OAuthError::TokenExpired
+                | OAuthError::AccountDisabled
+                | OAuthError::AccountDeleted => {
                     error!(
                         user_id = user_id.0,
-                        "User's OAuth token expired during authentication process",
+                        "User's OAuth token expired during authentication process: {}", err,
                     );
                     AuthenticationError::TemporaryUnavailable
                 }
@@ -134,27 +138,29 @@ where
             .await
             .map_err(|err| match err {
                 OAuthError::OAuthUnavailable => AuthenticationError::TemporaryUnavailable,
-                OAuthError::TokenExpired => {
+                OAuthError::TokenExpired
+                | OAuthError::AccountDisabled
+                | OAuthError::AccountDeleted => {
                     error!(
                         user_id = user_id.0,
-                        "User's OAuth token expired during authentication process",
+                        "User's OAuth token expired during authentication process: {}", err,
                     );
                     AuthenticationError::TemporaryUnavailable
                 }
             })?;
 
-        if let Some(user) = self
+        let previous_user = self
             .authenticated_user_repository
             .find_by_email(&user_info.email)
             .await
-            .map_err(map_user_repo_err)?
-        {
+            .map_err(map_user_repo_err)?;
+        if let Some(ref user) = previous_user {
             warn!(
                 user_id = user_id.0,
                 email = user.email(),
                 "User tried to authenticate with an already used email"
             );
-            let archived_user = create_archived_authenticated_user_from_user(&user);
+            let archived_user = create_archived_authenticated_user_from_user(user);
             self.archived_authenticated_user_repository
                 .save(&archived_user)
                 .await
@@ -178,12 +184,16 @@ where
         }
 
         request.confirm();
-        let user = create_user_from_successful_authentication(
+        let mut user = create_user_from_successful_authentication(
             &request,
             user_info.name,
             user_info.email,
             oauth_token,
         );
+        user.update_class(find_class_id(&user_info.groups), Utc::now());
+        if let Some(ref previous_user) = previous_user {
+            user.inherit_history(previous_user);
+        }
 
         self.authenticated_user_repository
             .save(&user)

@@ -26,10 +26,19 @@ pub enum UserError {
     TemporaryUnavailable,
 }
 
+pub enum SchoolAccountStatusDto {
+    Active,
+    TokenExpired,
+    Disabled,
+    Deleted,
+}
+
 pub struct AuthenticatedUserInfoDto {
     pub user_id: UserId,
     pub name: String,
     pub email: String,
     pub class_id: Option<String>,
+    pub last_class_id: Option<String>,
+    pub school_account_status: SchoolAccountStatusDto,
     pub authenticated_at: chrono::DateTime<chrono::Utc>,
 }
