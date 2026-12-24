@@ -22,6 +22,9 @@ pub struct AuthenticatedUser {
     school_account_status: SchoolAccountStatus,
     /// Decision of an administrator, which takes precedence over the automatic detection
     graduate_override: Option<bool>,
+    /// Decision of an administrator that the user is no longer a student, whatever their school
+    /// account says
+    former_student: bool,
     authenticated_at: DateTime<Utc>,
 }
 
@@ -83,6 +86,11 @@ impl AuthenticatedUser {
         self.graduate_override
     }
 
+    #[instrument(level = "trace", skip(self))]
+    pub fn is_former_student(&self) -> bool {
+        self.former_student
+    }
+
     /// Updates the class by what the user's readable school account says.
     #[instrument(level = "trace", skip(self))]
     pub fn update_class(&mut self, class_id: Option<String>, now: DateTime<Utc>) {
@@ -124,6 +132,7 @@ impl AuthenticatedUser {
             self.last_class = previous.last_class.clone();
         }
         self.graduate_override = previous.graduate_override;
+        self.former_student = previous.former_student;
     }
 
     /// Unless an administrator decided otherwise, a graduate is a user without a class who either:
@@ -137,7 +146,7 @@ impl AuthenticatedUser {
             return graduate;
         }
 
-        if self.class_id.is_some() {
+        if self.former_student || self.class_id.is_some() {
             return false;
         }
 
@@ -173,6 +182,7 @@ pub fn create_user_from_successful_authentication(
         last_class: None,
         school_account_status: SchoolAccountStatus::Active,
         graduate_override: None,
+        former_student: false,
         authenticated_at: Utc::now(),
     }
 }
@@ -189,6 +199,7 @@ impl AuthenticatedUser {
             last_class: snapshot.last_class,
             school_account_status: snapshot.school_account_status,
             graduate_override: snapshot.graduate_override,
+            former_student: snapshot.former_student,
             authenticated_at: snapshot.authenticated_at,
         }
     }
@@ -204,6 +215,7 @@ impl AuthenticatedUser {
             last_class: self.last_class.clone(),
             school_account_status: self.school_account_status,
             graduate_override: self.graduate_override,
+            former_student: self.former_student,
             authenticated_at: self.authenticated_at,
         }
     }
@@ -219,20 +231,28 @@ pub struct AuthenticatedUserSnapshot {
     pub last_class: Option<LastClass>,
     pub school_account_status: SchoolAccountStatus,
     pub graduate_override: Option<bool>,
+    pub former_student: bool,
     pub authenticated_at: DateTime<Utc>,
 }
 
 #[cfg_attr(feature = "mock", mockall::automock)]
 #[async_trait]
 pub trait AuthenticatedUserRepository {
-    /// Does not update the graduate override of an already saved user, so that a running sync does
-    /// not revert the decision of an administrator.
+    /// Does not update the graduate override and the former student flag of an already saved user, so
+    /// that neither a running sync nor a repeated verification reverts the decision of an
+    /// administrator.
     async fn save(&self, user: &AuthenticatedUser) -> Result<(), AuthenticatedUserRepositoryError>;
     /// Returns false if there is no such user.
     async fn set_graduate_override(
         &self,
         user_id: UserId,
         graduate: Option<bool>,
+    ) -> Result<bool, AuthenticatedUserRepositoryError>;
+    /// Returns false if there is no such user.
+    async fn set_former_student(
+        &self,
+        user_id: UserId,
+        former_student: bool,
     ) -> Result<bool, AuthenticatedUserRepositoryError>;
     async fn remove(&self, user_id: UserId) -> Result<(), AuthenticatedUserRepositoryError>;
     async fn find_all(&self) -> Result<Vec<AuthenticatedUser>, AuthenticatedUserRepositoryError>;
@@ -276,6 +296,7 @@ mod tests {
             last_class: None,
             school_account_status: SchoolAccountStatus::Active,
             graduate_override: None,
+            former_student: false,
             authenticated_at: at(2026, 10),
         }
     }
@@ -368,14 +389,27 @@ mod tests {
     }
 
     #[test]
+    fn former_student_is_a_graduate_only_by_administrator_decision() {
+        let mut user = user_seen_in("4A", at(2027, 6));
+        user.mark_school_account_unreadable(SchoolAccountStatus::Deleted, at(2027, 7));
+        user.former_student = true;
+        assert!(!user.is_graduate(at(2027, 9)));
+
+        user.graduate_override = Some(true);
+        assert!(user.is_graduate(at(2027, 9)));
+    }
+
+    #[test]
     fn repeated_verification_keeps_history() {
         let mut previous = user_seen_in("4A", at(2026, 6));
         previous.graduate_override = Some(true);
+        previous.former_student = true;
         let mut user = user();
 
         user.inherit_history(&previous);
 
         assert_eq!(user.last_class(), previous.last_class());
         assert_eq!(user.graduate_override(), Some(true));
+        assert!(user.is_former_student());
     }
 }

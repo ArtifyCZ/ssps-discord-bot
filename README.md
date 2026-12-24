@@ -34,6 +34,13 @@ If `GRADUATE_ROLE_ID` is set, a verified user without a class gets the graduate 
 An administrator can override this using the `/set-graduate` command. The bot takes the role away only from the users
 an administrator marked as non-graduates, so it is safe to assign it by hand to those who are not verified.
 
+### Former students
+
+An administrator can mark a verified user as no longer being a student using the `/set-former-student` command. The bot
+takes the student and class roles away from them and does not give them back, even if their school account still works or
+they verify again, until an administrator reverts it by the same command. They do not get the graduate role either,
+unless an administrator assigns it to them using `/set-graduate`.
+
 # Contributing
 
 Contributions are welcome!

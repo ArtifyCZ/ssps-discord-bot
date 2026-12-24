@@ -34,8 +34,9 @@ impl RolesDiffService {
 
     #[instrument(level = "trace", skip_all)]
     fn diff_additional_student_roles(&self, user: Option<&AuthenticatedUser>, diff: &mut RoleDiff) {
+        let is_student = user.is_some_and(|user| !user.is_former_student());
         for additional_student_role in &self.additional_student_roles {
-            if let Some(_user) = user {
+            if is_student {
                 diff.assign(*additional_student_role);
             } else {
                 diff.remove(*additional_student_role);
@@ -67,9 +68,13 @@ impl RolesDiffService {
             }
 
             // Otherwise the role is left alone, as it may have been assigned by hand
-            if user.graduate_override() == Some(false) {
+            if user.graduate_override() == Some(false) || user.is_former_student() {
                 diff.remove(graduate_role_id);
             }
+        }
+
+        if user.is_former_student() {
+            return;
         }
 
         let class_role_id = self
@@ -142,6 +147,7 @@ mod tests {
             }),
             school_account_status: status,
             graduate_override: None,
+            former_student: false,
             authenticated_at: Utc::now(),
         })
     }
@@ -182,6 +188,45 @@ mod tests {
         let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
 
         assert_eq!(diff.to_assign(), [EVERYONE, STUDENT, UNKNOWN_CLASS]);
+    }
+
+    #[test]
+    fn former_student_has_no_student_roles_whatever_the_school_account_says() {
+        for (class_id, status) in [
+            (Some("4A"), SchoolAccountStatus::Active),
+            (Some("4C"), SchoolAccountStatus::Active),
+            (None, SchoolAccountStatus::Deleted),
+        ] {
+            let user = AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
+                former_student: true,
+                ..user(class_id, status).to_snapshot()
+            });
+
+            let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+
+            assert_eq!(diff.to_assign(), [EVERYONE]);
+            assert_eq!(
+                diff.to_remove(),
+                [STUDENT, UNKNOWN_CLASS, GRADUATE, CLASS_4A, CLASS_4B],
+            );
+        }
+    }
+
+    #[test]
+    fn former_student_marked_as_graduate_has_only_the_graduate_role() {
+        let user = AuthenticatedUser::from_snapshot(AuthenticatedUserSnapshot {
+            former_student: true,
+            graduate_override: Some(true),
+            ..user(Some("4A"), SchoolAccountStatus::Active).to_snapshot()
+        });
+
+        let diff = service(Some(GRADUATE)).diff_roles(Some(&user), Utc::now());
+
+        assert_eq!(diff.to_assign(), [EVERYONE, GRADUATE]);
+        assert_eq!(
+            diff.to_remove(),
+            [STUDENT, UNKNOWN_CLASS, CLASS_4A, CLASS_4B],
+        );
     }
 
     #[test]

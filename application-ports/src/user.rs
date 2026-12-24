@@ -22,6 +22,12 @@ pub trait UserPort {
         user_id: UserId,
         graduate: Option<bool>,
     ) -> impl Future<Output = Result<(), UserError>> + Send;
+    /// Decides that the user is no longer a student, whatever their school account says.
+    fn set_former_student(
+        &mut self,
+        user_id: UserId,
+        former_student: bool,
+    ) -> impl Future<Output = Result<(), UserError>> + Send;
 }
 
 #[derive(Debug, Error)]
@@ -47,5 +53,6 @@ pub struct AuthenticatedUserInfoDto {
     pub last_class_id: Option<String>,
     pub school_account_status: SchoolAccountStatusDto,
     pub is_graduate: bool,
+    pub is_former_student: bool,
     pub authenticated_at: chrono::DateTime<chrono::Utc>,
 }

@@ -60,9 +60,14 @@ pub async fn command<D: Sync + Locator>(
             last_class_id,
             school_account_status,
             is_graduate,
+            is_former_student,
             authenticated_at,
         }) => CreateEmbed::default()
-            .title("Ověřený student".to_string())
+            .title(if is_former_student {
+                "Už není student (nastavil administrátor)"
+            } else {
+                "Ověřený student"
+            })
             .thumbnail(target.face())
             .fields(vec![
                 ("", target.mention().to_string(), false),
